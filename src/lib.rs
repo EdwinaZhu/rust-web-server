@@ -1,32 +1,41 @@
+use std::io::BufRead;
 use std::sync::{Arc, Mutex, mpsc};
-use std::thread;
+use std::thread::{self, Thread};
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 pub struct Worker {
     id: usize,
-    thread: thread::JoinHandle<()>,
+    thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Worker {
     pub fn new(id: usize, rx: Arc<Mutex<mpsc::Receiver<Job>>>) -> Worker {
         let thread = thread::spawn(move ||{
             loop {
-                let job = rx.lock().unwrap().recv().unwrap();
-                println!("Worker {} got a job", id);
-                job();
+                let msg = rx.lock().unwrap().recv();
+                match msg {
+                    Ok(job) => {
+                        println!("Worker {} got a job", id);
+                        job();
+                    }
+                    Err(_) => {
+                        println!("Worker {} disconnected; shutting down.", id);
+                        break;
+                    }
+                }
             }
         });
 
         Worker {
             id,
-            thread,
+            thread: Some(thread),
         }
     }
 }
 pub struct ThreadPool {
     size: usize,
     workers: Vec<Worker>,
-    tx: mpsc::Sender<Job>,
+    tx: Option<mpsc::Sender<Job>>,
 }
 
 impl ThreadPool {
@@ -44,7 +53,7 @@ impl ThreadPool {
         ThreadPool {
             size,
             workers,
-            tx,
+            tx: Some(tx),
         }
     }
 
@@ -53,7 +62,19 @@ impl ThreadPool {
     {
         // put the function in the channel
 
-        self.tx.send(Box::new(f)).unwrap();
+        self.tx.as_ref().unwrap().send(Box::new(f)).unwrap();
 
+    }
+}
+
+impl Drop for ThreadPool {
+    fn drop(&mut self) {
+        drop(self.tx.take());
+        for worker in &mut self.workers {
+            println!("Shutting down worker {}", worker.id);
+            if let Some(thread) = worker.thread.take() {
+                thread.join().unwrap();
+            }
+        }
     }
 }

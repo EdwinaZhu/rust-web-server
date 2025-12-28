@@ -7,7 +7,14 @@ fn main() {
     println!("Hello, world!");
     let listener = TcpListener::bind("127.0.0.1:7878").unwrap();
     let tp = ThreadPool::new(4);
+    let mut task_cnt = 0;
     for stream in listener.incoming() {
+        task_cnt += 1;
+        if task_cnt > 2 {
+            println!("Shutting down server.");
+            drop(tp);
+            break;
+        }
         let stream = stream.unwrap();
         tp.execute(move ||handle_connection(stream));
     }
